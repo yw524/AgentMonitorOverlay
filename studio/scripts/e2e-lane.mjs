@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The full e2e run's own lane on master (2026-12-08, R4-33, plans/e2e-lane.md). Step one only kept a record; since
-// R5-16 (2026-12-09, plans/e2e-flow.md) it is also the gate before packaging: release.mjs auto --if-due --lane-dir reads
+// R5-16 (2026-12-09, plans/done/e2e-flow.md) it is also the gate before packaging: release.mjs auto --if-due --lane-dir reads
 // laneVerdict() of the master it is about to build and builds only on one that passed.
 //
 //   node scripts/e2e-lane.mjs --if-due [--quiet 10] [--retry-after 30] [--timeout 50] [--dir-ok]   值守, every minute
@@ -12,7 +12,7 @@
 // --if-due says nothing unless it runs. A master whose commits since the last commit run here only change what ships
 // nothing (documents, change notes, screenshots: docsOnly) or are release commits is not run: it takes that run's result
 // (a line with `inherited`), at once. Otherwise it runs when master's tip was not run here yet, master has been quiet for --quiet
-// minutes, no folder runs e2e and the last lane run is over. It then checks that this folder may be moved (a linked
+// minutes (not at all once 发布打包 was clicked: R6-13), no folder runs e2e and the last lane run is over. It then checks that this folder may be moved (a linked
 // worktree on a detached HEAD, no uncommitted change, named *-lane or --dir-ok), checks out master here and runs
 // scripts/e2e-full.mjs --no-wait. One line per run goes to %LOCALAPPDATA%\amo-dev\e2e\lane.jsonl, shared by every folder
 // of this machine. Failed tests are a result (exit 0). A run that did not finish is `stopped` (exit 1): its commit is
@@ -41,7 +41,7 @@ export const KEEP = 200;
 /**
  * Minutes master has to be quiet. 30 in step one, when sessions still ran the full set themselves; 10 since it is the gate
  * before packaging (R5-16): master was quiet 10 minutes plus a run 8–16 times a day from 12-07 to 12-09, 30 minutes plus
- * a run only 3–4 times (plans/e2e-flow.md), fewer than the day's test packages.
+ * a run only 3–4 times (plans/done/e2e-flow.md), fewer than the day's test packages.
  */
 export const QUIET_MIN = 10;
 /** Minutes before a commit whose run did not finish is run again (R4-33 主导, plans/e2e-lane.md). */
@@ -53,15 +53,42 @@ export const laneFile = (env = process.env) => join(env.LOCALAPPDATA || join(hom
 
 // ---- whether to run
 
+const NOT_QUIET = "master 还没安静够";
+
+/**
+ * 发布打包 clicked (R6-13, 2026-12-14, the user: 点了发布打包，车道也不等 10 分钟安静): when 问题页's request was made (ms),
+ * the one release.mjs auto --if-due goes by (a click in the 工作台 is passed on to it there), read the same way, with
+ * this machine's platform login. It is cleared when the build went out. null without one, and when it cannot be read
+ * (no login, the server out of reach): then master is waited on as before. Never throws.
+ */
+export async function releaseRequestedAt({ account = platformAccount, fetch: f = fetch, timeoutMs = 10_000 } = {}) {
+  try {
+    const a = await account();
+    if (!a?.server || !a.key) return null;
+    // after: no issues, only how the release stands (as release.mjs asks).
+    const res = await f(`${a.server}/api/issues?after=1000000000000`, { headers: { authorization: `Bearer ${a.key}` }, signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const at = (await res.json())?.release?.requestedAt;
+    return typeof at === "number" && Number.isFinite(at) && at > 0 ? at : null;
+  } catch {
+    return null;
+  }
+}
+
+async function platformAccount() {
+  const { readAccount } = await import("@amo-studio/account");
+  return readAccount();
+}
+
 /**
  * Why not to run now, or null to run. quietFor / quietNeeded / retryAfter in ms; stopped: the last run that did not
  * finish ({ sha, at }), which holds back its own commit only.
  */
-export function notDue({ tip, lastRan, stopped, now, retryAfter, quietFor, quietNeeded, e2eBusy, laneBusy }) {
+export function notDue({ tip, lastRan, stopped, now, retryAfter, quietFor, quietNeeded, e2eBusy, laneBusy, requested = false }) {
   if (laneBusy) return "车道上一次还在跑";
   if (tip === lastRan) return "master 这个提交跑过了";
   if (stopped?.sha === tip && now - stopped.at < retryAfter) return "这个提交上次没跑完，还没到再试的时间";
-  if (quietFor < quietNeeded) return "master 还没安静够";
+  if (!requested && quietFor < quietNeeded) return NOT_QUIET;
   if (e2eBusy) return "别的目录在跑 e2e";
   return null;
 }
@@ -103,6 +130,13 @@ export const firstLine = (text) => String(text ?? "").replace(/\x1b\[[0-9;]*m/g,
 /** 「文件:行 标题」 */
 const nameOf = (t) => `${t.file}${t.line ? `:${t.line}` : ""} ${t.title}`;
 
+/**
+ * Where each test of failed / flaky failed (R6-7, 2026-12-13): { test: its entry there, where: 「e2e/studio/a.spec.ts:322」
+ * or null, message: the error's first lines }. Beside the two lists, not in them: e2e-related, relay-e2e and the gate
+ * read their entries as they are. Lines from before have none.
+ */
+const whereOf = (tests) => tests.filter((t) => t.failure && (t.status === "unexpected" || t.status === "flaky")).map((t) => ({ test: nameOf(t), ...t.failure }));
+
 const OUTSIDE = "（用例之外）";
 
 /**
@@ -124,6 +158,8 @@ export function laneLine({ sha, subject, startedAt, ms, report = null, exit = 0,
     skipped: tests.filter((t) => t.status === "skipped").length,
     stopped,
   };
+  const where = whereOf(tests);
+  if (where.length) line.where = where;
   if (line.stopped) return line;
   if (timedOut) line.stopped = `超过 ${timeoutMin} 分钟没跑完，停掉了`;
   else if (!report) line.stopped = `没跑到用例：停在 ${step ?? "开跑前"}${exit === null ? "" : `（退出码 ${exit}）`}`;
@@ -248,6 +284,13 @@ const minutesOf = (ms) => `${(ms / 60_000).toFixed(1)} 分钟`;
 /** 「过 300，挂 1，重试后过 2，跳过 0」 */
 const counts = (l) => `过 ${l.passed}，挂 ${l.failed.length}，重试后过 ${l.flaky.length}，跳过 ${l.skipped}`;
 
+/** Under a test of a run: where it failed and the error's first lines (R6-7); nothing for runs from before. */
+const placeLines = (l, test) => {
+  const w = l.where?.find((x) => x.test === test);
+  if (!w) return [];
+  return [`      在 ${w.where ?? "（没有位置）"}`, ...(w.message ? w.message.split("\n").map((m) => `        ${m}`) : [])];
+};
+
 /** The last `n` runs, newest first; a commit counted as passed (--accept) or taking an earlier run's result says so. */
 export function formatRuns(lines, n = 10) {
   return lines.slice(-n).reverse().flatMap((l) => {
@@ -256,7 +299,7 @@ export function formatRuns(lines, n = 10) {
     return [
       `${when(l.startedAt)}  ${l.sha.slice(0, 8)}  ${what}${l.ms ? `，用时 ${minutesOf(l.ms)}` : ""}  ${l.subject}`,
       // Copies: the run they come from shows them.
-      ...(l.accepted || l.inherited ? [] : [...l.failed.map((f) => `    挂：${f}`), ...l.flaky.map((f) => `    重试才过：${f}`)]),
+      ...(l.accepted || l.inherited ? [] : [...l.failed.flatMap((f) => [`    挂：${f}`, ...placeLines(l, f)]), ...l.flaky.flatMap((f) => [`    重试才过：${f}`, ...placeLines(l, f)])]),
       ...(l.from && l.failed.length && !l.accepted && !l.inherited ? [`    从上一个过了的 ${l.from.slice(0, 8)} 到这里的提交里找`] : []),
     ];
   });
@@ -277,6 +320,9 @@ export function summarize(lines, from = 0) {
         const name = entry.replace(/^(\S+?):\d+ /, "$1 ");
         const cur = by.get(name) ?? { name, failed: 0, flaky: 0 };
         cur[key] += 1;
+        // Where it failed, how often (R6-7); a test without any (runs from before) has no places.
+        const where = l.where?.find((x) => x.test === entry)?.where;
+        if (where) cur.places = { ...cur.places, [where]: (cur.places?.[where] ?? 0) + 1 };
         by.set(name, cur);
       }
     }
@@ -332,14 +378,16 @@ export const untrackedShots = (repo) => git(repo, "ls-files", "-z", "--others", 
  * What tidying after a run touches. status: `git status --porcelain` entries of tracked files; untracked / before: the
  * untracked screenshots now and before the run. restore: changed in the working tree under studio/screenshots. remove:
  * untracked screenshots that were not there before (without that list, none). other: every other tracked change, which
- * is left as it is and reported.
+ * is left as it is and reported. keep: paths changed before the run (relay-e2e.mjs, in a checkout someone works in),
+ * not touched.
  */
-export function cleanupPlan({ status, untracked, before }) {
+export function cleanupPlan({ status, untracked, before, keep = [] }) {
   const shot = (path) => path.startsWith(`${SHOTS}/`);
   const restore = [];
   const other = [];
   for (const entry of status) {
     const path = entry.slice(3);
+    if (keep.includes(path)) continue;
     // A staged change is somebody's doing, not a run's.
     (entry[0] === " " && shot(path) ? restore : other).push(path);
   }
@@ -349,9 +397,9 @@ export function cleanupPlan({ status, untracked, before }) {
 }
 
 /** Puts the screenshots a run wrote over back, deletes the ones it added; returns the other changed files. */
-export function restoreShots(repo, before) {
+export function restoreShots(repo, before, keep = []) {
   const status = git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no").split("\0").filter(Boolean);
-  const { restore, remove, other } = cleanupPlan({ status, untracked: untrackedShots(repo), before });
+  const { restore, remove, other } = cleanupPlan({ status, untracked: untrackedShots(repo), before, keep });
   // Exactly these paths, read from stdin (there can be more than a command line holds).
   if (restore.length) execFileSync("git", ["--literal-pathspecs", "checkout", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { cwd: repo, input: restore.join("\0"), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   for (const path of remove) rmSync(join(repo, path), { force: true });
@@ -443,7 +491,7 @@ async function runMaster(repo, timeoutMin) {
 }
 
 /** --if-due. Returns the exit code. */
-export async function ifDue({ repo = REPO, file = laneFile(), e2eLock = E2E_LOCK_PATH, quietMin = QUIET_MIN, retryAfterMin = RETRY_AFTER_MIN, timeoutMin = TIMEOUT_MIN, dirOk = false, log = console.log, now = () => Date.now() } = {}) {
+export async function ifDue({ repo = REPO, file = laneFile(), e2eLock = E2E_LOCK_PATH, quietMin = QUIET_MIN, retryAfterMin = RETRY_AFTER_MIN, timeoutMin = TIMEOUT_MIN, dirOk = false, log = console.log, now = () => Date.now(), requested = async () => null } = {}) {
   let gitDir;
   try {
     gitDir = git(repo, "rev-parse", "--absolute-git-dir");
@@ -491,7 +539,17 @@ export async function ifDue({ repo = REPO, file = laneFile(), e2eLock = E2E_LOCK
         return 0;
       }
     }
-    if (notDue({ tip, lastRan: state?.sha, stopped: state?.stopped, now: now(), retryAfter: retryAfterMin * 60_000, quietFor: now() - movedAt, quietNeeded: quietMin * 60_000, e2eBusy: Boolean(heldBy(e2eLock)) })) return 0;
+    const due = { tip, lastRan: state?.sha, stopped: state?.stopped, now: now(), retryAfter: retryAfterMin * 60_000, quietFor: now() - movedAt, quietNeeded: quietMin * 60_000, e2eBusy: Boolean(heldBy(e2eLock)) };
+    let why = notDue(due);
+    // Only waiting for quiet: 发布打包 clicked skips that (R6-13). The server is asked only then, not every minute.
+    if (why === NOT_QUIET) {
+      const at = await requested();
+      if (at) {
+        why = notDue({ ...due, requested: true });
+        if (!why) log(`车道：人点了发布打包（${new Date(at).toLocaleTimeString("zh-CN", { hour12: false })}），不等 master 安静，现在就跑 ${tip.slice(0, 8)}`);
+      }
+    }
+    if (why) return 0;
     const problem = dirProblem(place());
     if (problem) {
       log(`车道没跑：${problem}`);
@@ -584,7 +642,7 @@ export async function main(argv, log = console.log) {
     } catch {
       // Not allowed here: run as it is.
     }
-    return ifDue({ file, quietMin: number("quiet", QUIET_MIN), retryAfterMin: number("retry-after", RETRY_AFTER_MIN), timeoutMin: number("timeout", TIMEOUT_MIN), dirOk: values["dir-ok"] ?? false, log });
+    return ifDue({ file, quietMin: number("quiet", QUIET_MIN), retryAfterMin: number("retry-after", RETRY_AFTER_MIN), timeoutMin: number("timeout", TIMEOUT_MIN), dirOk: values["dir-ok"] ?? false, log, requested: releaseRequestedAt });
   }
   const lines = readLane(file);
   if (!lines.length) {
@@ -600,7 +658,10 @@ export async function main(argv, log = console.log) {
   const sum = summarize(lines, Date.now() - span);
   log(`最近 ${values.since}：跑完 ${sum.runs} 次，没跑完 ${sum.stopped} 次${sum.inherited ? `，只改文档或发布、没跑 ${sum.inherited} 次` : ""}${sum.accepted ? `，放行 ${sum.accepted} 次` : ""}`);
   if (!sum.tests.length) log("没有挂过、也没有重试过的用例");
-  for (const t of sum.tests) log(`  挂 ${t.failed} 次，重试才过 ${t.flaky} 次  ${t.name}`);
+  for (const t of sum.tests) {
+    log(`  挂 ${t.failed} 次，重试才过 ${t.flaky} 次  ${t.name}`);
+    if (t.places) log(`      挂在：${Object.entries(t.places).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([w, n]) => `${w}${n > 1 ? ` ×${n}` : ""}`).join("、")}`);
+  }
   return 0;
 }
 

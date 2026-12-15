@@ -13,12 +13,12 @@ import { MessageFiles, MessageImages } from "../attach/MessageAttachments.js";
 import { splitFileRefItems } from "../attach/refs.js";
 import { mentionSpans, splitMentionRefs } from "../attach/mentions.js";
 
-/** The line under a message whose @ names were explained to the model (2026-11-05: sub-session setups named too). */
+/** The line under a message whose @ names were explained to the model (2026-11-05: sub-session setups named too; R6-8: a 领队's 队员 setups). */
 function mentionBrief(blocks: string): string {
   const kinds = ["项目", "任务", "会话"].filter((k) => blocks.includes(`提到的${k}：`));
-  const sub = blocks.includes("子会话的设定（") || blocks.includes("子会话的开法（");
-  if (!kinds.length && sub) return "AMO：已附上子会话设定";
-  return `AMO：已附上提到的${kinds.join("、") || "任务、会话"}说明${sub ? "和子会话设定" : ""}`;
+  const setups = [blocks.includes("子会话的设定（") || blocks.includes("子会话的开法（") ? "子会话设定" : "", blocks.includes("队员的设定（") ? "队员设定" : ""].filter(Boolean).join("、");
+  if (!kinds.length && setups) return `AMO：已附上${setups}`;
+  return `AMO：已附上提到的${kinds.join("、") || "任务、会话"}说明${setups ? `和${setups}` : ""}`;
 }
 import { TurnChanges } from "../files/ChangedFiles.js";
 import { QuestionRecord } from "./questions/QuestionRecord.js";
@@ -503,7 +503,7 @@ function DeliveryLine({ itemId, delivery, withPerson, own }: { itemId: string; d
     : behindPerson
       ? "你停下会话期间转来的消息，已经随你刚发的消息一起送进去了（排在它后面），模型接下来会读到，不用再点"
       : forPerson
-        ? "这条先不送进去，等你发出下一条消息时排在它后面一起送：你停下了这个会话；或者开着测试功能里脉络的「打字时不插队」、最近 5 分钟在它的输入框里写过东西（那样的话输入框 5 分钟没动也会自己送进去）。想现在送就点「立即发送」"
+        ? "这条先不送进去，等你发出下一条消息时排在它后面一起送：你停下了这个会话；或者开着测试功能里的「打字时不插队」、最近 5 分钟在它的输入框里写过东西（那样的话输入框 5 分钟没动也会自己送进去）。想现在送就点「立即发送」"
         : held
         ? "这条是 AMO 替别处转来的（中转回复、值守、传话、子会话的回报…）：等会话这一轮做完再送进去，不打断它；Studio 重启了也会接着送"
         : forSubagents

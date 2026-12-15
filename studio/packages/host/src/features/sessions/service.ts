@@ -11,7 +11,6 @@ import { memberOfLead, personTyped, readSquads } from "../../core/squads.js";
 import { COMPACTED_LINE, coworkCompaction } from "../../core/cowork.js";
 import { roleCard } from "../guide/role.js";
 import { amoInstructions } from "../../mcp/instructions.js";
-import { tracksHint } from "../../core/tracks.js";
 import { whiteboardHint, readWhiteboard } from "../../core/whiteboard.js";
 import { readReviewProgress, reviewProgressHint } from "../../core/reviewprogress.js";
 import { coworkHint } from "../../core/cowork.js";
@@ -126,7 +125,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
 
   /**
    * `tail`: only the last that many (0: all), and the questions and approvals still waiting from before them. `beforeSeq`
-   * (2026-12-08, scrolling up a long conversation: plans/remote-machine.md): only items before that seq, with `tail` the
+   * (2026-12-08, scrolling up a long conversation: plans/later/remote-machine.md): only items before that seq, with `tail` the
    * last that many of those and nothing besides (who scrolls up has the waiting ones already). With `afterSeq` too: the
    * items between the two. Without `beforeSeq`, `tail` goes by itself and `afterSeq` does not count, as it always did.
    */
@@ -158,8 +157,6 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const images = this.images(attachments);
     if (!text?.trim() && !images.length) throw new HostError("bad_request", "text is required");
     const role = this.roleUpdate(sessionId, text);
-    // 脉络会话 (2026-11-15): its AI is asked to title its rounds, once after it was turned on and after each compaction.
-    const tracks = experimentalEnabled(this.f.config.experimentalFeatures(), "tracks") ? tracksHint(this.store, sessionId) : null;
     // 白板 (2026-11-16): its AI is told what the board is (once, and after each compaction), and the notes the person pinned since.
     const board = experimentalEnabled(this.f.config.experimentalFeatures(), "whiteboard") ? whiteboardHint(this.store, sessionId) : null;
     // 审阅进度 (2026-11-16): the blocks the person newly marked 「!」, and how far they read the last reply when only partly.
@@ -168,12 +165,14 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const cowork = coworkHint(this.store, sessionId);
     // 背景更新 (2026-11-25): what the session that opened this one forPerson added since, with the person's next message.
     const background = this.f.collab.matters.backgroundHint(sessionId);
+    // The person's own words (R5-27): what features this one does not know add to them (a 小队's progress for its 领队).
+    const forPerson = options.by?.kind === "person" ? this.personHintsFor(sessionId, text) : [];
     const update = {
-      lines: [...role.lines, ...(tracks?.lines ?? []), ...(board?.lines ?? []), ...(reading?.lines ?? []), ...(cowork?.lines ?? []), ...(background?.lines ?? [])],
+      lines: [...role.lines, ...(board?.lines ?? []), ...(reading?.lines ?? []), ...(cowork?.lines ?? []), ...(background?.lines ?? []), ...forPerson.flatMap((h) => h.lines)],
       told: () => {
         role.told();
+        for (const h of forPerson) h.told();
         background?.told();
-        tracks?.told();
         cowork?.told();
         if (reading?.lines.length) {
           reading.told();
@@ -206,6 +205,28 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // The person wrote: what the inbox held since they stopped the session goes in with it (inbox.ts, pause).
     this.inbox.resume(sessionId);
     return result;
+  }
+
+  /**
+   * What other features add to the person's own messages (R5-27, 2026-12-13: the 工作台's 进度摘要 for a 小队's 领队) — they
+   * depend on this one, so they register here rather than this one calling them. Not with a Claude `/` command.
+   */
+  private readonly personHints: Array<(sessionId: Id) => { lines: string[]; told: () => void } | null> = [];
+  addPersonHint(hint: (sessionId: Id) => { lines: string[]; told: () => void } | null): void {
+    this.personHints.push(hint);
+  }
+  private personHintsFor(sessionId: Id, text: string): Array<{ lines: string[]; told: () => void }> {
+    const s = this.store.getSession(sessionId);
+    if (!s || (s.runtime === "claude" && parseSlashCommand(text))) return [];
+    return this.personHints.flatMap((hint) => {
+      try {
+        const got = hint(sessionId);
+        return got ? [got] : [];
+      } catch (err) {
+        this.log(`${sessionId}: a hint for the person's message failed: ${err instanceof Error ? err.message : String(err)}`);
+        return [];
+      }
+    });
   }
 
   /** 立即发送 (2026-11-02): a message still waiting is read by the model now (see SessionRuntimeApi.sendNow). */
@@ -333,7 +354,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return whole ? { text: this.withRole(text, [whole.text]), told: whole.told } : { text, told: () => undefined };
   }
 
-  /** 测试功能 脉络 → 「打字时不插队」 is on (2026-11-15, the user: 先去掉，等我体验一段时间 — off by default; inbox.ts, typed). */
+  /** 测试功能 「打字时不插队」 is on (2026-11-15, the user: 先去掉，等我体验一段时间 — off by default; inbox.ts, typed). */
   typingHoldOn(): boolean {
     return experimentalEnabled(this.f.config.experimentalFeatures(), "typing-hold");
   }
@@ -686,7 +707,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       ...(elsewhere ? [`（你在项目「${isCommon(workspace) ? "公共目录" : workspace.name}」的文件夹 ${workspace.path} 里工作，和任务本身的项目不同。）`] : []),
       ...(remote?.note ? [remote.note] : []),
       text,
-      ...(setup?.extra ? ["", `【人对这个子会话补充的话（@${setup.name}）】`, setup.extra] : []),
+      // A 领队's 「@队员·…」 (R6-8) is for a 队员 it sends out, not a sub-session.
+      ...(setup?.extra ? ["", `【人对这个${setup.name.startsWith("队员·") ? "队员" : "子会话"}补充的话（@${setup.name}）】`, setup.extra] : []),
       "",
       forPerson
         ? `（这个会话是${across ? opener : peer}（${from.id}）替人通过 AMO Studio 开的，之后听人的。${onHandoff ? `做完用 handoff_submit 交接、卡住了用 handoff_submit 带 stuck: true，它会收到；出错停下、碰到额度上限时也会告诉它。` : ""}要告诉那个会话什么，用 mailbox_send 给会话 ${from.id}。）`

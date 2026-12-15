@@ -296,6 +296,26 @@ describe("CodexRuntime", () => {
     return s;
   };
 
+  it("messages sent at once to an idle session all go in: one starts the turn, the rest wait for it and are steered (R6-14)", async () => {
+    // Until a turn's turn/started is handled the session looks idle; a second turn/start then was refused by Codex
+    // ("a turn is already active": squads.test 进度摘要, under load, when the person wrote as two 结果 came in).
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "hello" });
+    await until(idle(s.id), "first turn");
+    const sent = await Promise.all(["one", "two", "three"].map((t) => runtime.sendMessage(s.id, t)));
+    expect(sent.filter((r) => r.mode === "start").length).toBeGreaterThanOrEqual(1);
+    await until(() => idle(s.id)() && ["one", "two", "three"].every((t) => userRows(s.id, t).length === 1 && userRows(s.id, t)[0]!.delivery === undefined), "all read", 8000);
+  });
+
+  it("a message sent as a compaction starts (its turn/started not in yet) goes into it, not refused (R6-14)", async () => {
+    // Compaction and review start their turns outside startClaim: the fake's compaction holds the thread at once and says
+    // turn/started 20 ms later, so a turn/start meanwhile is refused and falls back to steering.
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "hello" });
+    await until(idle(s.id), "first turn");
+    await runtime.runCommand(s.id, "compact", "");
+    await runtime.sendMessage(s.id, "after compact");
+    await until(() => idle(s.id)() && userRows(s.id, "after compact").length === 1 && userRows(s.id, "after compact")[0]!.delivery === undefined, "read", 8000);
+  });
+
   it("插话 shows at once as waiting, and settles in place when Codex reads it", async () => {
     const s = await busy(600);
     expect(await runtime.sendMessage(s.id, "after the command")).toEqual({ mode: "steer" });
@@ -394,6 +414,63 @@ describe("CodexRuntime", () => {
     await runtime.unarchive(s.id);
     expect(session(fork.id).writer).toBe("workbench");
     expect(servers.fakes.get("p-ds")!.threads.get(s.runtimeRef!)!.archived).toBe(false);
+  });
+
+  // R6-15 (2026-12-14): a session started while a channel's catalog gave its model only "none" kept sending "none" after
+  // the person gave the model its efforts, and the site refused it. fake-model takes low and high, default high.
+  describe("an effort its thread keeps that the model does not take now (R6-15)", () => {
+    const efforts = (fake: { calls: Array<{ method: string; params: unknown }> }) => fake.calls.filter((c) => c.method === "turn/start").map((c) => (c.params as { effort?: string }).effort ?? null);
+    const reconnect = async () => {
+      const fake = servers.fakes.get("p-ds")!;
+      const before = fake.calls.filter((c) => c.method === "thread/resume").length;
+      servers.handles.get("p-ds")!.client.close();
+      await servers.ensure("p-ds");
+      await until(() => fake.calls.filter((c) => c.method === "thread/resume").length > before, "resume after reconnect");
+    };
+    const say = async (id: string, text: string) => {
+      await runtime.sendMessage(id, text);
+      await until(() => lastAgent(id)?.markdown === `FAKE: ${text}`, text);
+      await until(idle(id), `${text} idle`);
+    };
+
+    it("goes with the model's default once the resumed thread says it keeps one, and the thread keeps that", async () => {
+      const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "seed", options: { model: "fake-model" } });
+      await until(idle(s.id), "seed");
+      const fake = servers.fakes.get("p-ds")!;
+      fake.threads.get(s.runtimeRef!)!.effort = "none";
+      await reconnect();
+      await say(s.id, "after the catalog was put right");
+      await say(s.id, "and again");
+      expect(efforts(fake)).toEqual([null, "high", null]);
+      expect(fake.threads.get(s.runtimeRef!)!.effort).toBe("high");
+    });
+
+    it("leaves alone an effort the model takes, and the one the session chose", async () => {
+      const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "seed", options: { model: "fake-model" } });
+      await until(idle(s.id), "seed");
+      const fake = servers.fakes.get("p-ds")!;
+      fake.threads.get(s.runtimeRef!)!.effort = "low";
+      await reconnect();
+      await say(s.id, "kept low");
+      const chose = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "seed two", options: { model: "fake-model", effort: "low" } });
+      await until(idle(chose.id), "seed two");
+      fake.threads.get(chose.runtimeRef!)!.effort = "none";
+      await reconnect();
+      await say(chose.id, "chose low");
+      expect(efforts(fake)).toEqual([null, null, "low", "low"]);
+    });
+
+    it("on a thread that starts keeping one the model does not take (config.toml's, held to an old catalog)", async () => {
+      const own = new FakeServers(PROFILES, { threadEffort: "none" });
+      const rt = new CodexRuntime({ store, servers: own, profiles: PROFILES });
+      try {
+        const s = await rt.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "first", options: { model: "fake-model" } });
+        await until(idle(s.id), "first");
+        expect(efforts(own.fakes.get("p-ds")!)).toEqual(["high"]);
+      } finally {
+        await own.close();
+      }
+    });
   });
 
   it("resubscribes live threads after the server connection comes back", async () => {

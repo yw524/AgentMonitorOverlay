@@ -1,9 +1,9 @@
 // AMO Studio — e2e of 领队对话分流 (R4-14, 2026-12-08, plans/done/lead-talk.md).
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { DeskInfo, DeskSquads, Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { selectAndRelease } from "../support/selection.js";
 import { clickClosing, launchStudio, screenshot, turnOver, type Studio } from "../support/studio.js";
@@ -22,6 +22,43 @@ const dark = async (page: Page, shoot: () => Promise<unknown>) => {
   await shoot();
   await page.evaluate((t) => (t === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", t)), before);
 };
+
+/**
+ * In view in its conversation; failing, the error also says where the conversation was scrolled and where `el` was (R6-7,
+ * 2026-12-13: the lane failed at one of these once and nothing said why; plans/maintenance.md). Passing, nothing more.
+ * A boxed step: the failure is put at the line that called it, not in here, so the record tells the two apart. Awaited in an
+ * async function: Playwright drops the first frame of the step's (async) stack, which has to be this one.
+ */
+async function inView(page: Page, el: Locator, what: string) {
+  await test.step(`${what}在视野里`, () => seen(page, el, what), { box: true });
+}
+
+async function seen(page: Page, el: Locator, what: string) {
+  try {
+    await expect(el).toBeInViewport();
+  } catch (err) {
+    const handle = await el.elementHandle({ timeout: 1_000 }).catch(() => null);
+    const at = await page
+      .evaluate((e) => {
+        const thread = (e?.closest('[data-testid="thread"]') ?? document.querySelector('[data-testid="squad-page"] [data-testid="thread"]')) as HTMLElement | null;
+        if (!thread) return "找不到对话框";
+        const t = thread.getBoundingClientRect();
+        const r = e?.getBoundingClientRect();
+        const box = `对话框 scrollTop ${Math.round(thread.scrollTop)}、scrollHeight ${thread.scrollHeight}、clientHeight ${thread.clientHeight}（离底 ${Math.round(thread.scrollHeight - thread.scrollTop - thread.clientHeight)}），在窗口里 ${Math.round(t.top)}–${Math.round(t.bottom)}`;
+        return `${box}；${r ? `它 ${Math.round(r.top)}–${Math.round(r.bottom)}（高 ${Math.round(r.height)}）` : "它不在页面上"}`;
+      }, handle)
+      .catch((e: Error) => `量不到：${e.message.split("\n")[0]}`);
+    await handle?.dispose();
+    if (err instanceof Error) {
+      // Right under the first line: the flaky record and the lane keep the error's first lines.
+      const said = `${what}：${at}`;
+      const [first, ...rest] = err.message.split("\n");
+      err.message = [first, said, ...rest].join("\n");
+      if (err.stack?.startsWith(`${err.name}: ${first}`)) err.stack = err.stack.replace(first!, `${first}\n${said}`);
+    }
+    throw err;
+  }
+}
 
 /** A Studio with 工作台 on and a 小队 whose 领队 is in no task, and what drives it: the mock's models call the tools they are told to. */
 async function withSquad() {
@@ -319,7 +356,7 @@ test("领队告诉你 and 小结: a card per 事项 in the chat, what was done w
   await expect(told).toContainText("12 份都试过", { timeout: 30_000 });
   await expect(told).toHaveCount(1);
   await idle(lead.id);
-  await expect(told).toBeInViewport();
+  await inView(page, told, "领队告诉你的卡片");
   await screenshot(app, "studio", "lead-talk-told", page);
   await told.getByTestId("lead-told-before").click();
   const feed = squadPage.getByTestId("lead-feed");
@@ -364,7 +401,7 @@ test("领队告诉你 and 小结: a card per 事项 in the chat, what was done w
   await expect(recap).toContainText("R1 · 列表的筛选：筛选做完了，测试都过。");
   await expect(recap).toContainText("2 个问题等你回答");
   await expect(fb.getByTestId("focus-told")).toHaveCount(0);
-  await expect(recap).toBeInViewport();
+  await inView(page, recap, "小结");
   await screenshot(app, "studio", "lead-talk-recap", page);
   await dark(page, () => screenshot(app, "studio", "lead-talk-recap-dark", page));
   await recap.getByTestId("lead-recap-line").click();
@@ -819,4 +856,59 @@ test("the task page's bar on the 小队页 (R4-32): rename, Review, 书签, 终�
   await menu.getByTestId("session-fork").click();
   await expect(page.getByRole("dialog").last()).toContainText("分支");
   await page.keyboard.press("Escape");
+});
+
+test("领队告诉你 opens what it names (R5-20): its 队员 by id under their name now, a commit in Reviewer, a file in the viewer", async () => {
+  test.setTimeout(300_000);
+  const { s, squad, lead, alpha, idle, items, tool: call, member } = await withSquad();
+  const tool = async (...args: Parameters<typeof call>) => {
+    const replies = async () => (await items(args[0])).filter((i) => i.type === "agent").length;
+    await idle(args[0]);
+    const had = await replies();
+    await call(...args);
+    await expect.poll(replies, { timeout: 30_000 }).toBeGreaterThan(had);
+    await idle(args[0]);
+  };
+  const { page, app } = s;
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.com", ...args], { cwd: alpha.path, windowsHide: true, encoding: "utf8" }).trim();
+  git("init", "-q");
+  mkdirSync(join(alpha.path, "docs"), { recursive: true });
+  writeFileSync(join(alpha.path, "docs", "note.md"), "# 筛选\n\n改好了。\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "筛选");
+  // Whole: a short one may be all digits now and then.
+  const sha = git("rev-parse", "HEAD");
+  const squadPage = page.getByTestId("squad-page");
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
+  const r1 = await member("R1 · 列表的筛选", "先看看");
+  await idle(lead.id);
+
+  // By the number: the words after it are another's.
+  await tool(lead.id, "desk_tell", { item: "R1 · 筛选做完了", text: `合进去了，提交 ${sha}，改了 docs/note.md。` });
+  const told = squadPage.getByTestId("thread").getByTestId("lead-told");
+  const person = told.getByTestId("lead-told-who");
+  await expect(person).toHaveText("R1 的会话", { timeout: 30_000 });
+  await expect(person).toHaveAttribute("data-session", r1);
+  // Renamed: the card follows it.
+  await s.api("PATCH", `/api/sessions/${r1}`, { title: "筛选框" });
+  await expect(person).toHaveText("筛选框", { timeout: 15_000 });
+  const commit = told.getByTestId("lead-told-commit");
+  await expect(commit).toHaveText(sha);
+  const file = told.getByTestId("file-link").filter({ hasText: "docs/note.md" });
+  await expect(file).toBeVisible({ timeout: 15_000 });
+  await told.scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "lead-told-links", page);
+  await dark(page, () => screenshot(app, "studio", "lead-told-links-dark", page));
+
+  const reviewing = app.waitForEvent("window", { predicate: (w) => w.url().includes("#review?") });
+  await commit.click();
+  expect((await reviewing).url()).toContain(`workspace=${alpha.id}&commit=${sha}`);
+  const viewing = app.waitForEvent("window", { predicate: (w) => w.url().includes("#viewer") });
+  await file.click();
+  await viewing;
+
+  // The 队员 on its 小队's page.
+  await person.click();
+  await expect(squadPage.getByTestId("thread-head")).toContainText("R1 · 列表的筛选", { timeout: 15_000 });
 });

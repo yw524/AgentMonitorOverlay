@@ -45,15 +45,16 @@
 | R4-33（进行中） | 八条维护建议 + 工作台开放 + 整机远程，一起排、分批做，领队审过节点才合：`plans/r4-33.md`。流程上的几条和调用方身份第 1 步做了（12-09）；之后换人推进，还没做的每一件怎么接在它的「交接」一节 |
 | 审批规则（R5-3） | 第 1 步在分支 `studio/r5-3`（四家接上、审批卡、设置页），交领队审，没合 master：`plans/permissions.md`。第 2 步（领队提议）用过再做 |
 | 架构和维护流程评估 | 12-08 出了报告，结论是不做大的整理、改流程：`plans/architecture-review.md` |
-| 全量 e2e 关卡（R5-16） | 前三步在 master；要自动打包的命令加 `--lane-dir` 才生效（等用户点头），Studio 里的模板也要同步。第 4 步（合并前只跑窄的）等关卡稳定一两天：`plans/e2e-flow.md` |
+| 架构调整（R5-22） | `plans/core-plugins.md` 是草稿（12-10 谈的），按小迭代推进。第 0 版做完（R5-23，四个数见 `plans/core-plugins.md`），下一步第 1 版会话基础；普通会话的工具说明离上限（18400）只剩 18 字节，第 1 版要先处理 |
 | 文档整理 | 11-06 做完。每批文档改动后照 `plans/doc-architecture.md` 的 3 个问题复测 |
 | Host 结构 | 8a–8c 在 master；剩一个 8 个 feature 的环组没开工，拆法在 `plans/host-structure.md` |
-| 中间层主线 | 11-19 定先只试白板，由「AMO迭代」专题的主控推进；全景挪进了 `plans/later/userlayer/` |
-| 脉络（tracks） | 11-20 冻结：开关和代码留着、不再加东西，删不删等用户说（`plans/tracks.md`） |
+| 中间层主线 | 11-19 定先只试白板，由「AMO迭代」专题的主控推进；全景的原型在 `plans/later/userlayer/` |
+| 全景和脉络 | 12-10 从主线拿掉（R5-23），原样在标签 `archive/panorama-tracks`（本地，没推送），说明在 `docs/archive/panorama-tracks.md` |
 | 白板 | 在测试功能「白板」后面，等用户用真任务试；要定的在 `plans/whiteboard.md`「还要用户用过再定的」 |
 | 工作台（desk） | 都在测试功能「工作台」后面，等用户真用：`plans/desk.md`、`plans/desk-squads.md`、`plans/squad-view.md`、`plans/done/desk-windows.md`、`plans/done/desk-components.md` |
 | 工作台开放 | `plans/desk-open.md`（R4-26）：服务借小队领队的身份调 AMO 工具，用户 12-08 定了照建议做第 1 步，服务这边没写代码。它接在 `plans/callers.md`（调用方身份）上，那边第 1 步做了（12-09），下一步见 `plans/r4-33.md`「交接」的 E |
 | 领队对话分流 | 三步做完（`plans/done/lead-talk.md`），等用户在真的小队里用 |
+| 小队计划 | `plans/squad-plan.md`：第一批（背景、角色预设、沟通规矩、进度摘要，R5-27）做完，等在真的小队里用，看领队照不照新规矩做。计划引擎在出规格，和用户细聊后再做 |
 | 协作（cowork） | 到 11-27 的改动都发了测试通道，还没用真模型跑过，等用户真用（`plans/cowork.md`） |
 | 协作「要你看」降噪 | 已部署，真协作里还没用过；用过没问题就把 `plans/cowork-attention.md` 挪进 `plans/done/` |
 | 交流框架 | 六步 11-25 都发了测试通道，等用户用后的反馈；后面几步等白板升到任务级（`plans/collab-framework.md`，`plans/amo-collab-next.md` 待确认） |
@@ -64,11 +65,11 @@
 | Gemini（agy） | 12-09 起是常规渠道（R5-18，不再在测试功能里）。真模型那一段暂停，等用户有第二个 Google 账号；待验证的在 `plans/agy.md` |
 | AMO MCP 瘦身 | 第一批（工具按组给）在 master；说明写短、界面和模板没做（`plans/mcp-size.md`） |
 | 中转「传文件」 | 做完；两台真电脑之间、大文件、断网续传没试过，等用户用（`plans/done/relay-file-transfer.md`） |
-| 远程会话 | 已发布，等用户用两台真电脑验收（`plans/done/remote-session.md`）。以后的方向「整机远程」：`plans/remote-machine.md`，待确认、没开工 |
+| 远程会话 | 已发布，等用户用两台真电脑验收（`plans/done/remote-session.md`）。以后的方向「整机远程」：`plans/later/remote-machine.md`，12-09 照成品谈了一轮后用户定以后推进（先用一周、先铺好底层），没开工 |
 | Android | 工程在 `mobile/`；真手机和 Tailscale 实网没测（`plans/done/android-studio.md`） |
 | iOS | 等 App Store Connect API Key；打包机上 LaunchAgent 的残留等用户点头删（`plans/ios.md`） |
 | AMO 平台 | `plans/amo-lan-platform.md`。「用完整包更新」没在用户机器上真点过；展示站统一的更新记录页没做 |
-| @ 子会话 | 在 master。真 Claude 开 Fast、真模型会不会带 `setup` 没验证（`plans/done/subsession-mention-2026-11-05.md`） |
+| @ 子会话 | 在 master，小队里也有（领队设定队员的模型，R6-8）。真 Claude 开 Fast、真模型会不会带 `setup`（领队用 `desk_session_start` 带）没验证（`plans/done/subsession-mention-2026-11-05.md`、`plans/done/squad-mention.md`） |
 | 以后推进 | 谈过、现在不做的在 `plans/later/`，`README.md` 有清单 |
 
 ## 已知问题

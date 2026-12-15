@@ -39,6 +39,8 @@ export interface CodexServers {
   on(event: "ready", listener: (handle: CodexServerHandle) => void): unknown;
   /** Studio's MCP servers that are on but Codex cannot take (server-manager.ts). */
   unsupportedMcp?(): Array<{ name: string; type: string }>;
+  /** R6-10: what a new session is told about its channel's own catalog, or null (server-manager.ts). */
+  catalogNotice?(profileId: string): string | null;
   /** The command and environment a one-off `codex exec` runs with on this computer's login (自动命名, askOnce). */
   execSetup?(): { cmd: CodexCommand; env: NodeJS.ProcessEnv };
 }
@@ -127,6 +129,8 @@ export class CodexRuntime extends RuntimeBase {
       if (s.runtime === "codex" && !inTurn(s.status)) this.settleTurn(s.id, false);
     }
     options.servers.on("ready", (handle) => {
+      // A restarted server may list other models or efforts (a channel's catalog, R6-10): ask it again.
+      for (const key of [...this.modelCache.keys()]) if (key.startsWith(`${handle.profileId}|`)) this.modelCache.delete(key);
       this.attach(handle);
       void this.resubscribe(handle).catch((err: unknown) => this.emit("log", `resubscribe failed: ${String(err)}`));
     });
@@ -145,7 +149,7 @@ export class CodexRuntime extends RuntimeBase {
     const handle = await this.handleFor(profile.id);
     const options = input.options ?? {};
     // thread/start lists the AMO tools before the thread is bound: the token stands for the session until then.
-    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", runtime: "codex", tools: options.tools });
+    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", runtime: "codex", tools: options.tools, permission: options.permission });
     const developerInstructions = token ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", tools: options.tools }) : undefined;
     const started = await handle.client.request("thread/start", {
       cwd: input.workspace.path,
@@ -168,10 +172,13 @@ export class CodexRuntime extends RuntimeBase {
       options,
     });
     if (token) this.options.identities!.bind(token, session.id);
+    this.sessionState(session.id).threadEffort = started.reasoningEffort ?? null;
     if (developerInstructions) this.options.roleGiven?.(session.id, "started");
     // MCP servers that are on but Codex cannot take (SSE) are left out of its config: say so instead of nothing (2026-11-09).
     const skipped = existing ? [] : (this.options.servers.unsupportedMcp?.() ?? []);
     if (skipped.length) this.appendItem(session.id, { type: "notice", level: "warning", message: mcpSkippedNotice(skipped, "Codex") });
+    const catalogNote = existing ? null : (this.options.servers.catalogNotice?.(profile.id) ?? null);
+    if (catalogNote) this.appendItem(session.id, { type: "notice", level: "warning", message: catalogNote });
     if (input.text) await this.sendMessage(session.id, input.text, [], { by: input.by });
     return this.store.getSession(session.id)!;
   }
@@ -186,7 +193,7 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   /** `extra`: more input (a skill); `again`: the row of a message sent again (重新发送), reused instead of a new one. */
-  private async send(sessionId: Id, text: string, images: readonly Attachment[], extra: readonly codex.v2.UserInput[], options: SendOptions = {}, again?: Id): Promise<{ mode: "start" | "steer" }> {
+  private async send(sessionId: Id, text: string, images: readonly Attachment[], extra: readonly codex.v2.UserInput[], options: SendOptions = {}, again?: Id, retried = false): Promise<{ mode: "start" | "steer" }> {
     const session = this.writable(sessionId);
     const handle = await this.threadReady(session);
     const st = this.sessionState(sessionId);
@@ -196,18 +203,21 @@ export class CodexRuntime extends RuntimeBase {
     this.asks.closeAsync(sessionId);
     const setDelivery = (itemId: Id, delivery: UserDelivery | undefined) => this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, delivery) : it));
     let row = again;
-    if (st.activeTurnId) {
+    // R6-14: a turn on its way counts as running — this goes into it (steered), not into a turn of its own.
+    const release = await this.startClaim(st);
+    const turnId = st.activeTurnId;
+    if (!release && turnId) {
       // Studio's row from the start; Codex echoes the id back with the message once it read it (events.ts).
       const clientId = randomUUID();
       if (row) setDelivery(row, "waiting");
       else {
         const pictures = images.map((a) => ({ id: a.id, path: a.path }));
-        row = this.appendItem(sessionId, { type: "user", text, ...(pictures.length ? { images: pictures } : {}), delivery: "waiting", ...(options.by ? { by: options.by } : {}) }, { method: "user/steer", turnId: st.activeTurnId }).id;
+        row = this.appendItem(sessionId, { type: "user", text, ...(pictures.length ? { images: pictures } : {}), delivery: "waiting", ...(options.by ? { by: options.by } : {}) }, { method: "user/steer", turnId }).id;
       }
       const entry = { itemId: row, kind: "steer" as const, input };
       st.sent.set(clientId, entry);
       try {
-        await handle.client.request("turn/steer", { threadId: session.runtimeRef!, expectedTurnId: st.activeTurnId, input, clientUserMessageId: clientId });
+        await handle.client.request("turn/steer", { threadId: session.runtimeRef!, expectedTurnId: turnId, input, clientUserMessageId: clientId });
         // An async question answered while its turn still runs: the session runs again (unless something else waits).
         if (this.store.getSession(sessionId)?.status === "awaiting-answer") this.asks.afterAnswer(sessionId);
         if (options.now) await this.sendNow(sessionId, row);
@@ -222,8 +232,34 @@ export class CodexRuntime extends RuntimeBase {
           setDelivery(row, "unsent");
           throw err;
         }
+        return this.send(sessionId, text, images, extra, options, row);
       }
     }
+    let held = true;
+    const turnsBefore = st.turns.size;
+    try {
+      return await this.startWith(session, handle, st, input, row, options);
+    } catch (err) {
+      release?.();
+      held = false;
+      // A turn startClaim did not see coming (review/start, a compaction): once its turn/started is in, sent again —
+      // steered into it, or a turn of its own when it is over already.
+      if (!retried && /already active/i.test(err instanceof Error ? err.message : String(err)) && (await this.turnSeen(st, turnsBefore))) return this.send(sessionId, text, images, extra, options, row, true);
+      throw err;
+    } finally {
+      if (held) release?.();
+    }
+  }
+
+  /** Whether, within a moment, a turn is active or another one was seen (its turn/started was on its way; it may be over already). */
+  private async turnSeen(st: SessionState, turnsBefore: number, ms = 2_000): Promise<boolean> {
+    for (const until = Date.now() + ms; !st.activeTurnId && st.turns.size === turnsBefore && Date.now() < until; ) await new Promise((r) => setTimeout(r, 10));
+    return !!st.activeTurnId || st.turns.size !== turnsBefore;
+  }
+
+  /** send's turn/start, the session held for it (startClaim). */
+  private async startWith(session: Session, handle: CodexServerHandle, st: SessionState, input: codex.v2.UserInput[], row: Id | undefined, options: SendOptions): Promise<{ mode: "start" }> {
+    const setDelivery = (itemId: Id, delivery: UserDelivery | undefined) => this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, delivery) : it));
     // Its AMO tools follow its state (拉进协作, a topic, 主控, mail, loads) before the turn (plans/mcp-size.md).
     await this.reloadForAmoTools(session, handle);
     // A row shown already goes with an id, so its echo settles it rather than adding another; else the echo's row says whose it is.
@@ -235,8 +271,12 @@ export class CodexRuntime extends RuntimeBase {
     }
     // Status and the active turn come from turn/started and turn/completed: a short turn can finish before this
     // response arrives, so setting them here would leave the session stuck in "running".
+    const turnsBefore = st.turns.size;
     try {
-      await handle.client.request("turn/start", { threadId: session.runtimeRef!, input, clientUserMessageId: clientId, ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
+      const effort = await this.keptEffort(session);
+      await handle.client.request("turn/start", { threadId: session.runtimeRef!, input, clientUserMessageId: clientId, ...this.turnOptions(session.options), ...effort, ...(await this.serviceTier(session)) });
+      this.noteEffort(st, session, effort);
+      await this.turnShown(st, turnsBefore);
     } catch (err) {
       st.by.delete(clientId);
       if (row) {
@@ -246,6 +286,30 @@ export class CodexRuntime extends RuntimeBase {
       throw err;
     }
     return { mode: "start" };
+  }
+
+  /**
+   * One turn/start at a time per session (R6-14, 2026-12-14). Until a started turn's turn/started is handled the session
+   * looks idle (activeTurnId null), and a second turn/start then — the person's next message as two 结果 came in, under
+   * load: squads.test 进度摘要 failed 9 of 12 runs beside a full vitest — was refused by Codex: "a turn is already active".
+   * Waits for a start on its way; then null when a turn is running (steer into it), else the session is held until
+   * `release` (call it once that start's turn was seen or the start failed).
+   */
+  private async startClaim(st: SessionState): Promise<(() => void) | null> {
+    while (st.starting) await st.starting;
+    if (st.activeTurnId) return null;
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    st.starting = held;
+    return () => {
+      if (st.starting === held) st.starting = null;
+      release();
+    };
+  }
+
+  /** After turn/start's answer: its turn/started handled (usually before the answer), or a moment for it (a short turn may be over already: a new turn item). */
+  private async turnShown(st: SessionState, turnsBefore: number, ms = 2_000): Promise<void> {
+    for (const until = Date.now() + ms; !st.activeTurnId && st.turns.size === turnsBefore && Date.now() < until; ) await new Promise((r) => setTimeout(r, 10));
   }
 
   /**
@@ -295,16 +359,30 @@ export class CodexRuntime extends RuntimeBase {
     for (const [clientId, m] of rest) st.sent.set(clientId, m);
     this.updateItem(first.itemId, (it) => (it.type === "user" ? withDelivery(it, undefined) : it));
     let handle: CodexServerHandle;
+    // R6-14: held like send's start. Another turn started meanwhile (a message sent as this one ended): steered into it.
+    const release = await this.startClaim(st);
     try {
       handle = await this.handleFor(session.profileId);
-      // Its AMO tools too, as a turn send starts: a message steered as the turn that loaded a group ended went on with
-      // the old list (2026-12-04, R3-9: canvas-mini-focus.spec.ts, canvas_items_post missing, 1 of 120 runs).
-      await this.reloadForAmoTools(session, handle);
-      await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
+      if (!release) {
+        st.sent.set(firstId, first);
+        this.updateItem(first.itemId, (it) => (it.type === "user" ? withDelivery(it, "waiting") : it));
+        await handle.client.request("turn/steer", { threadId: session.runtimeRef, expectedTurnId: st.activeTurnId!, input: first.input, clientUserMessageId: firstId });
+      } else {
+        // Its AMO tools too, as a turn send starts: a message steered as the turn that loaded a group ended went on with
+        // the old list (2026-12-04, R3-9: canvas-mini-focus.spec.ts, canvas_items_post missing, 1 of 120 runs).
+        await this.reloadForAmoTools(session, handle);
+        const turnsBefore = st.turns.size;
+        const effort = await this.keptEffort(session);
+        await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(session.options), ...effort, ...(await this.serviceTier(session)) });
+        this.noteEffort(st, session, effort);
+        await this.turnShown(st, turnsBefore);
+      }
     } catch (err) {
       this.emit("log", `could not send the unread messages of ${sessionId}: ${String(err)}`);
       for (const [clientId] of left) st.sent.delete(clientId);
       return lost(0);
+    } finally {
+      release?.();
     }
     for (const [clientId, m] of rest) {
       if (st.sent.get(clientId) !== m) continue;
@@ -452,13 +530,14 @@ export class CodexRuntime extends RuntimeBase {
     if (!parent.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
     const profile = this.profile(spec.profileId ?? parent.profileId);
     const handle = await this.handleFor(parent.profileId);
-    const token = this.options.identities?.issue({ taskId: parent.taskId, topicId: parent.topicId, workspaceId: parent.workspaceId, kind: spec.peer ? "main" : "fork", runtime: "codex", tools: (spec.options ?? parent.options).tools });
+    const token = this.options.identities?.issue({ taskId: parent.taskId, topicId: parent.topicId, workspaceId: parent.workspaceId, kind: spec.peer ? "main" : "fork", runtime: "codex", tools: (spec.options ?? parent.options).tools, permission: (spec.options ?? parent.options).permission });
     // Its own card for when it is compacted; until then its conversation has the other's (core/role.ts, threadLoaded).
     const developerInstructions = token ? this.options.roleInstructions?.({ taskId: parent.taskId, topicId: parent.topicId, workspaceId: parent.workspaceId, kind: spec.peer ? "main" : "fork", tools: (spec.options ?? parent.options).tools }) : undefined;
     const r = await handle.client.request("thread/fork", { threadId: parent.runtimeRef, ...(spec.through ? { lastTurnId: spec.through.turnId } : {}), ...this.threadParams(profile, token), ...(developerInstructions ? { developerInstructions } : {}) });
     // thread/started for the fork may already have created the session (as a fork under the parent).
     let fork = this.findByThread(r.thread.id) ?? this.events.adoptThread(r.thread, parent, "fork", parent.profileId, spec.title);
     if (token) this.options.identities!.bind(token, fork.id);
+    this.sessionState(fork.id).threadEffort = r.reasoningEffort ?? null;
     if (spec.peer) fork = this.store.setSessionPlacement(fork.id, "main", null);
     if (developerInstructions) this.options.roleGiven?.(fork.id, { from: parent.id, cut: !!spec.through });
     if (spec.options) fork = this.updateSession(fork.id, { options: spec.options });
@@ -711,6 +790,7 @@ export class CodexRuntime extends RuntimeBase {
     const threadId = s.runtimeRef!;
     const developerInstructions = this.options.identities ? this.options.roleInstructions?.({ sessionId: s.id }) : undefined;
     const r = await handle.client.request("thread/resume", { threadId, excludeTurns: true, ...this.identityConfig(s.id), ...this.permissions(s.options), ...(developerInstructions ? { developerInstructions } : {}) });
+    this.sessionState(s.id).threadEffort = r.reasoningEffort ?? null;
     const before = developerInstructions ? await loaded : null;
     if (before && !before.has(threadId)) this.options.roleGiven?.(s.id, "resumed");
     return r;
@@ -787,6 +867,36 @@ export class CodexRuntime extends RuntimeBase {
     if (!models.some((m) => m.fast)) return {};
     const model = models.find((m) => m.id === session.options.model) ?? models.find((m) => m.isDefault);
     return { serviceTier: (session.options.fast && model?.fast?.tier) || STANDARD_TIER };
+  }
+
+  /**
+   * R6-15 (2026-12-14): the effort for turn/start when the session never chose one and its thread keeps one its model does
+   * not take now — the model's default then. A session started while a channel's catalog gave gpt-6.3-astra only "none"
+   * kept "none" on its thread after the person gave the model its efforts (R6-10): Codex sends what a thread keeps, even
+   * one its catalog no longer lists (checked 12-14 against a fake upstream), and the site refused it. An effort given
+   * in turn/start is taken and kept for later turns. Nothing when the session chose one (turnOptions sends that), the
+   * thread keeps none or one the model takes, or the model's efforts are not known.
+   */
+  private async keptEffort(session: Session): Promise<{ effort?: string }> {
+    if (session.options.effort) return {};
+    const kept = this.sessionState(session.id).threadEffort;
+    if (!kept) return {};
+    let models: ModelOption[];
+    try {
+      models = (await this.choices(session.profileId)).models;
+    } catch {
+      return {};
+    }
+    const model = models.find((m) => m.id === session.options.model) ?? models.find((m) => m.isDefault);
+    if (!model?.efforts.length || model.efforts.includes(kept) || !model.defaultEffort) return {};
+    this.emit("log", `${session.id}: its thread keeps effort ${kept}, which ${model.id} no longer takes; this turn goes with ${model.defaultEffort}`);
+    return { effort: model.defaultEffort };
+  }
+
+  /** What the thread keeps after a turn/start (R6-15): the effort it was given, the session's own or keptEffort's. */
+  private noteEffort(st: SessionState, session: Session, extra: { effort?: string }): void {
+    const given = session.options.effort || extra.effort;
+    if (given) st.threadEffort = given;
   }
 
   /**

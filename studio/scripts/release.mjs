@@ -24,7 +24,7 @@
 //                                                   发布打包 clicked in the 工作台 and writes there how things stand
 //                                                   (R4-24, desk-publish.mjs)
 //   … --lane-dir <the lane's folder> [--skip-e2e-gate]
-//                                                   the full e2e gate (R5-16, plans/e2e-flow.md), with auto --if-due or any
+//                                                   the full e2e gate (R5-16, plans/done/e2e-flow.md), with auto --if-due or any
 //                                                   release of tools: a master is built only once the e2e lane passed it
 //                                                   (e2e-lane.mjs laneVerdict: its own run, an earlier one's result when
 //                                                   only documents changed since, or --accept). Not run yet or running:
@@ -32,9 +32,11 @@
 //                                                   not finished twice: a failed build on 问题页, as any. A manual release
 //                                                   stops instead; --skip-e2e-gate builds anyway. Without --lane-dir
 //                                                   nothing of this: packaging as before.
-//   npm run release -- relay-service [--skip-tests] [--dry-run]
+//   npm run release -- relay-service [--skip-tests] [--skip-e2e] [--dry-run]
 //                                                   AMO 中转's service and client content (relay-release, deploy: the service
-//                                                   restarts when it changed), its version in packages/relay
+//                                                   restarts when it changed), its version in packages/relay. First the e2e
+//                                                   that starts a 中转 server (R6-6, relay-e2e.mjs): a failure deploys
+//                                                   nothing; --skip-e2e only to look into a problem
 //   npm run release -- ios [--minor] [--skip-tests] [--dry-run]
 //                                                   the iOS app to TestFlight (2026-11-02, plans/ios.md): like a tool —
 //                                                   its version in mobile/iosApp/Version.xcconfig, its CHANGELOG.md beside
@@ -572,7 +574,7 @@ function lastFailed() {
 }
 
 /**
- * The full e2e gate (R5-16, plans/e2e-flow.md) for master at `sha`: null when there is none (no --lane-dir, or
+ * The full e2e gate (R5-16, plans/done/e2e-flow.md) for master at `sha`: null when there is none (no --lane-dir, or
  * --skip-e2e-gate), else { pass, fail, text }: pass: build; fail: the lane failed it (failed, or not finished twice), a
  * failed build; neither: wait for the lane. The lane's code is loaded only with --lane-dir: without it nothing changes.
  */
@@ -782,14 +784,25 @@ async function release(ids) {
   }
 }
 
+/**
+ * R6-6 (2026-12-13, the user): the deploy is by hand, without the lane's gate, of the one server everyone uses, so the
+ * e2e that starts a 中转 server runs first (relay-e2e.mjs says which and why).
+ */
+function relayE2e() {
+  if (has("--skip-e2e")) return console.log("\n！！！ 跳过了中转的 e2e（--skip-e2e）：这次部署的中转没有跑过 e2e，只在排查问题时这样用 ！！！");
+  const res = spawnSync(process.execPath, [join(studio, "scripts", "relay-e2e.mjs")], { cwd: studio, stdio: "inherit" });
+  if (res.status !== 0) throw new Error("中转的 e2e 没过（见上面），没有部署");
+}
+
 /** 中转's service: its version committed, its content built and deployed (the service restarts). */
 async function publishService(w, base, plan, t) {
   await tests();
+  relayE2e();
   const fresh = plan.filter((p) => !p.resume);
   let sha = git("rev-parse", "HEAD");
   if (fresh.length) {
     sameMaster(base);
-    sha = commit(w, base, fresh.flatMap((p) => writeVersion(p.t, p.to)), `chore(release): 中转服务 ${fresh[0].to}${has("--skip-tests") ? "（没跑测试）" : ""}${has("--skip-e2e-gate") ? "（跳过了全量 e2e 关卡）" : ""}`);
+    sha = commit(w, base, fresh.flatMap((p) => writeVersion(p.t, p.to)), `chore(release): 中转服务 ${fresh[0].to}${has("--skip-tests") ? "（没跑测试）" : ""}${has("--skip-e2e") ? "（没跑 e2e）" : ""}${has("--skip-e2e-gate") ? "（跳过了全量 e2e 关卡）" : ""}`);
     console.log(`\n已提交 ${sha.slice(0, 7)}，在 master 上`);
   }
   // The desktop client's zip only when its shell changed since the last deploy: relay-app, the shell API, and the
@@ -837,7 +850,7 @@ try {
         console.log("没有要合的：值守目录的提交都已经在 master 上");
         break;
       }
-      if (!gitOk("merge-base", "--is-ancestor", "master", head)) throw new Error("master 在这之后又有了提交：先 git rebase master，重新验证，再 land");
+      if (!gitOk("merge-base", "--is-ancestor", "master", head)) throw new Error("master 在这之后又有了提交：先 git rebase master；有冲突落在你改的文件上就重新验证，没有就直接再 land");
       const ff = spawnSync("git", ["merge", "--ff-only", "-q", head], { cwd: w.main, encoding: "utf8" });
       if (ff.status !== 0) throw new Error(`合不进 master（主工作区没提交的改动碰到了同样的文件）：提交留在值守目录，等人处理\n${ff.stderr.trim()}`);
       git("checkout", "-q", "--detach", "master");

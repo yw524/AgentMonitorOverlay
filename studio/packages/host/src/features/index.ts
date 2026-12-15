@@ -57,8 +57,6 @@ import { teamRelayTools } from "./teamrelay/mcp.js";
 import { issuesTools } from "./issues/mcp.js";
 import { dutyRoutes } from "./duty/routes.js";
 import { dutyTools } from "./duty/mcp.js";
-import { tracksRoutes } from "./tracks/routes.js";
-import { tracksTools } from "./tracks/mcp.js";
 import { reviewProgressRoutes } from "./reviewprogress/routes.js";
 import { whiteboardRoutes } from "./whiteboard/routes.js";
 import { whiteboardTools } from "./whiteboard/mcp.js";
@@ -68,6 +66,7 @@ import { deskWindowRoutes, windowTools } from "./desk/windows.js";
 import { pendingRoutes } from "./pending/routes.js";
 import { titlesRoutes } from "./titles/routes.js";
 import { permissionsRoutes } from "./permissions/routes.js";
+import { readonlyBatchTools } from "./readonlybatch/mcp.js";
 
 /**
  * Every Host feature (features/<name>/): its service class lives on HostService, its routes and MCP tools are listed
@@ -120,10 +119,10 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "teamrelay", routes: teamRelayRoutes, tools: teamRelayTools },
   { name: "duty", routes: dutyRoutes, tools: dutyTools },
   { name: "issues", routes: () => [], tools: issuesTools },
-  { name: "tracks", routes: tracksRoutes, tools: tracksTools },
   { name: "reviewprogress", routes: reviewProgressRoutes },
   { name: "whiteboard", routes: whiteboardRoutes, tools: whiteboardTools },
   { name: "desk", routes: deskRoutes, tools: deskTools },
+  { name: "readonlybatch", routes: () => [], tools: readonlyBatchTools },
   { name: "deskwindows", routes: deskWindowRoutes, tools: windowTools },
   { name: "pending", routes: pendingRoutes },
   { name: "titles", routes: titlesRoutes },

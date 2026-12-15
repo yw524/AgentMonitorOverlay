@@ -40,10 +40,23 @@ export interface SessionState {
   sent: Map<string, { itemId: Id; kind: "steer" | "start"; input: codex.v2.UserInput[] }>;
   /** Whose word a message of Studio's is that started a turn and has no row yet (R4-27), by its clientUserMessageId: its echo makes the row. */
   by: Map<string, MessageSender | undefined>;
+  /**
+   * A turn/start on its way (R6-14, 2026-12-14): until its turn/started, activeTurnId is null and the session looks idle,
+   * so another turn/start meanwhile was refused by Codex ("a turn is already active"). Settles once that turn is seen (or
+   * its start failed), never rejects; what is sent meanwhile waits for it, then is steered into the turn (startClaim).
+   */
+  starting: Promise<void> | null;
+  /**
+   * The effort the thread keeps (R6-15, 2026-12-14), as thread/start, thread/fork and thread/resume report it and as a
+   * turn/start last set it; null when not known or none kept (Codex then goes by the model's default). A thread keeps
+   * what it was started with: one started while a channel's catalog gave its model only "none" went on sending "none"
+   * after the catalog was put right (keptEffort).
+   */
+  threadEffort: string | null;
 }
 
 export function newSessionState(): SessionState {
-  return { activeTurnId: null, items: new Map(), text: new Map(), turns: new Map(), reasoning: new Map(), reviewTurns: new Set(), notices: new Map(), retrying: null, callFirstAt: null, sent: new Map(), by: new Map() };
+  return { activeTurnId: null, items: new Map(), text: new Map(), turns: new Map(), reasoning: new Map(), reviewTurns: new Set(), notices: new Map(), retrying: null, callFirstAt: null, sent: new Map(), by: new Map(), starting: null, threadEffort: null };
 }
 
 export interface PendingApproval {
