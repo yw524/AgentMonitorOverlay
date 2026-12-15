@@ -60,7 +60,7 @@ export function TopBar({
         {scopeName && (
           <>
             <span className="brand-sep">/</span>
-            <span style={{ fontWeight: 500 }}>{scopeName}</span>
+            <span className="brand-scope" title={scopeName}>{scopeName}</span>
           </>
         )}
       </div>
@@ -90,7 +90,7 @@ export function TopBar({
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M4.5 2.5h7a.5.5 0 0 1 .5.5v10.6a.3.3 0 0 1-.48.24L8 11.2l-3.52 2.64A.3.3 0 0 1 4 13.6V3a.5.5 0 0 1 .5-.5Z" />
           </svg>
-          书签
+          <span className="tb-label">书签</span>
         </button>
       )}
       {duty && duty.total > 0 && (
@@ -106,7 +106,7 @@ export function TopBar({
             <circle cx="8" cy="8.5" r="5.5" />
             <path d="M8 5.5v3l2 1.5M6.5 1.5h3" />
           </svg>
-          值守{duty.running ? " ◐" : ""} {duty.on > 0 ? `${duty.on} 项开着` : "都关着"}
+          <span className="tb-label">值守{duty.running ? " ◐" : ""} {duty.on > 0 ? `${duty.on} 项开着` : "都关着"}</span>
         </button>
       )}
       {remote?.shown && (
@@ -120,7 +120,7 @@ export function TopBar({
           data-syncing={remote.sync ? "" : undefined}
         >
           <RemoteIcon />
-          {remote.label}
+          <span className="tb-label">{remote.label}</span>
           {remote.sync && (
             <span className="remote-sync-bar" aria-hidden="true" data-testid="topbar-remote-sync">
               <span style={{ width: `${Math.round((remote.sync.done / Math.max(1, remote.sync.total)) * 100)}%` }} />
@@ -135,7 +135,7 @@ export function TopBar({
             <path d="M3 2.5h10a.5.5 0 0 1 .5.5v6.3L9.3 13.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5Z" />
             <path d="M13.5 9.3H10a.7.7 0 0 0-.7.7v3.5M5 5.5h6M5 8h3.5" />
           </svg>
-          便签
+          <span className="tb-label">便签</span>
         </button>
       )}
       {focus.available && (
@@ -152,7 +152,7 @@ export function TopBar({
             <rect className="fill" x="8.3" y="4.3" width="4.4" height="3.4" rx="0.7" />
             <path d="M5.5 14.5h5" />
           </svg>
-          Focus
+          <span className="tb-label">Focus</span>
           <span className="focus-state" aria-hidden="true" />
         </button>
       )}

@@ -9,6 +9,7 @@ type Passage = { itemId: string; start: number; end: number; quote: string };
 const leadPop = electron.ipcRenderer.sendSync("amo:deskwin-lead-pop") === true;
 
 electron.contextBridge.exposeInMainWorld("amo", {
+  language: process.env.AMO_STUDIO_LANGUAGE === "en" ? "en" : "zh-CN",
   host: (): Promise<{ url: string; token: string } | null> => electron.ipcRenderer.invoke("amo:host"),
   pickDirectory: (start?: string | null): Promise<string | null> => electron.ipcRenderer.invoke("amo:pick-directory", start ?? undefined),
   /** Studio's own folder picker (2026-10-25): this machine's disks only; each call answers { ok, value } or { ok, error }. */

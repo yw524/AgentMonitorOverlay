@@ -1,8 +1,20 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { localize } from "./i18n/messages.js";
+import english from "./i18n/en.json" with { type: "json" };
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    {
+      name: "studio-ui-language",
+      enforce: "pre",
+      transform(source, id) {
+        if (!id.includes("/packages/ui/src/") || !/\.tsx?$/.test(id) || !/\p{Script=Han}/u.test(source)) return;
+        return localize(source, id, key => (english as Record<string, string>)[key]);
+      },
+    },
+    react(),
+  ],
   base: "./",
   server: { host: "127.0.0.1", port: 47901, strictPort: true },
   // Four pages: Studio (index.html), the AMO 便签's (notes.html) and the AMO Reviewer's (reviewer.html) (2026-10-23), and

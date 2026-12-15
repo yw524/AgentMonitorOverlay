@@ -13,6 +13,26 @@
 .brand-mark.mascot { width: 48px; height: 48px; margin: -7px -3px -7px -7px; }
 .brand-name { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-title); }
 .brand-sep { color: var(--text-dim); }
+.brand-scope { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
+.topbar .brand-name { flex: none; white-space: nowrap; }
+.topbar > .win-controls { flex: none; }
+.topbar .win-btn.close svg { width: 13px; height: 13px; stroke-width: 1.25; shape-rendering: auto; }
+/* At 140% zoom a 960px window has only about 685 CSS pixels. Keep the caption buttons on screen. */
+@media (max-width: 1200px) {
+  .topbar { gap: 6px; padding-left: 10px; }
+  .topbar .brand { min-width: 0; overflow: hidden; }
+  .topbar > .tb-btn { padding-inline: 6px; }
+}
+@media (max-width: 1000px) {
+  .topbar > .tb-btn .tb-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .topbar .brand { min-width: 44px; }
+  .topbar .needs { white-space: nowrap; }
+}
+@media (max-width: 760px) {
+  .topbar .brand > span { display: none; }
+  .topbar .tb-nav { margin-left: 0; }
+  .topbar .win-btn { width: 40px; }
+}
 .view-tabs { display: flex; gap: 2px; padding: 2px; border-radius: calc(var(--r-btn) + 2px); background: var(--chip); }
 .view-tab { height: calc(var(--ctl) - 4px); padding: 0 var(--ctl-px); border-radius: var(--r-btn); border: none; cursor: pointer; font-size: var(--fs-sm); color: var(--text-dim); background: transparent; }
 .view-tab:hover { color: var(--text); }

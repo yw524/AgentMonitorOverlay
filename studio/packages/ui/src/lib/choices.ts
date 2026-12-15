@@ -33,9 +33,21 @@ onHostEvent((e) => {
 // one), so the pickers show what they knew last time at once and replace it when the fresh list arrives.
 const storedKey = (profileId: string) => `amo.choices.${profileId}`;
 
+// The shared Host and persistent cache keep their original labels, even across language changes.
+const permissionNames: Record<string, string> = {
+  "逐条询问": "Ask first", "帮我审批": "Auto-review", "需要时询问": "On request", "完全访问": "Full access",
+  "工作区可写": "Workspace write", "只读": "Read only", "每次询问": "Always ask", "自动接受编辑": "Accept edits",
+  "只做计划": "Plan only", "全部允许": "Allow all",
+};
+
+function displayChoices(c: ProfileChoices): ProfileChoices {
+  if (globalThis.window?.amo?.language !== "en") return c;
+  return { ...c, permissions: c.permissions.map(p => ({ ...p, label: permissionNames[p.label] ?? p.label })) };
+}
+
 export function storedChoices(profileId: string): ProfileChoices | null {
   const c = readStoredJson(storedKey(profileId)) as ProfileChoices | null | undefined;
-  return c && c.profileId === profileId && Array.isArray(c.models) && Array.isArray(c.permissions) ? c : null;
+  return c && c.profileId === profileId && Array.isArray(c.models) && Array.isArray(c.permissions) ? displayChoices(c) : null;
 }
 
 export function loadChoices(link: HostLink, profileId: string): Promise<ProfileChoices> {
@@ -43,6 +55,7 @@ export function loadChoices(link: HostLink, profileId: string): Promise<ProfileC
   if (!p) {
     p = call(link, "GET /api/profiles/:id/choices", { id: profileId });
     p.then((c) => writeStoredJson(storedKey(profileId), c), () => cache.delete(profileId));
+    p = p.then(displayChoices);
     cache.set(profileId, p);
   }
   return p;

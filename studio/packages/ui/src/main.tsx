@@ -61,6 +61,7 @@ import { DeskWindowApp } from "./desk/windows/DeskWindowApp.js";
 import { BookmarkNotePrompt } from "./marks/NotePrompt.js";
 import { startResizeTrace, traceFocusInput } from "./lib/resizeTrace.js";
 
+document.documentElement.lang = window.amo?.language ?? "zh-CN";
 // One bundle, two windows: the workbench, and the Focus window (loaded with #focus).
 const focus = location.hash === "#focus";
 // The Git Review window (#review?workspace=…).

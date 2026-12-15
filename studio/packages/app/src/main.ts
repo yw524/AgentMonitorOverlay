@@ -43,6 +43,7 @@ import { installFolderIpc } from "./folders.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const studioRoot = resolve(here, "..", "..", "..");
 const testMode = process.env.AMO_STUDIO_TEST === "1";
+const english = process.env.AMO_STUDIO_LANGUAGE === "en";
 /** Window and taskbar icon (the exe's own icon is set when packaging). */
 const APP_ICON = join(here, "..", "assets", "icon.png");
 /** Studio's version, handed to the Host it starts (its /api/health says it, for the AMO platform); "dev" from the sources. */
@@ -250,7 +251,7 @@ async function quitCompletely(): Promise<void> {
       stopKeepAlive?.();
       mainWindow?.hide();
       focusWindow?.hide();
-      tray?.setToolTip("AMO Studio · 正在退出…");
+      tray?.setToolTip(english ? "AMO Studio · Quitting…" : "AMO Studio · 正在退出…");
       trace?.note("host", `完全退出: the Host is stopping${answer.running ? ` (${answer.running} sessions interrupted)` : ""}`);
       if (conn.pid && !(await waitForExit(conn.pid, 30_000))) trace?.note("host", "完全退出: the Host still runs after 30 s; quitting anyway");
     }
@@ -289,7 +290,7 @@ function watchRemoteUse(): void {
 }
 
 function trayItems(devUi = false): Array<{ label: string; click: () => void } | { type: "separator" }> {
-  return [{ label: "打开 Studio", click: showMain }, ...(devUi ? [{ label: "恢复安装版界面", click: () => void leaveDevUi() }] : []), { type: "separator" as const }, { label: "完全退出", click: () => void quitCompletely() }];
+  return [{ label: english ? "Open Studio" : "打开 Studio", click: showMain }, ...(devUi ? [{ label: english ? "Use installed interface" : "恢复安装版界面", click: () => void leaveDevUi() }] : []), { type: "separator" as const }, { label: english ? "Quit Studio" : "完全退出", click: () => void quitCompletely() }];
 }
 
 /**

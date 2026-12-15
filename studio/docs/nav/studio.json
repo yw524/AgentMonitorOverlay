@@ -1171,13 +1171,29 @@
       "next": ["studio/plans/done/start-window.md", "studio/plans/done/remote-session.md"]
     },
     {
+      "id": "ui.language",
+      "label": "Studio 英文界面",
+      "aliases": ["i18n", "English", "en.json", "AMO_STUDIO_LANGUAGE", "start-english"],
+      "category": "ui",
+      "purpose": "start-english.cmd 只为本次启动设置 AMO_STUDIO_LANGUAGE=en，preload 告诉界面语言；默认仍为中文。Vite 只处理界面源码中的显示文字，不翻译用户内容。",
+      "steps": ["界面文案在 packages/ui/i18n/en.json 中按中文原文查找；新增显示位置看 messages.ts，模型权限显示名看 lib/choices.ts。"],
+      "anchors": [
+        { "label": "显示文字提取", "path": "studio/packages/ui/i18n/messages.ts", "anchor": "export function localize" },
+        { "label": "英文界面测试", "path": "studio/e2e/studio/english.spec.ts" }
+      ],
+      "related": ["ui.shell"],
+      "next": ["studio/README.md"]
+    },
+    {
       "id": "ui.shell",
       "label": "Studio 界面骨架和读 Host 数据",
-      "aliases": ["ui", "App.tsx", "VIEWS", "useLiveResource", "HostLink", "client.ts", "Modal", "界面"],
+      "aliases": ["ui", "App.tsx", "VIEWS", "useLiveResource", "HostLink", "client.ts", "Modal", "界面", "顶栏", "WindowControls"],
       "category": "ui",
       "purpose": "所有窗口的 React 界面（ui 包，Vite 构建）：视图表 VIEWS、读 Host 数据的统一做法（host/live.ts 的 useLiveResource，事件推来再更新）、按路由键有类型的 call()、公共控件（lib/Modal 等）。",
       "anchors": [
         { "label": "主窗口", "path": "studio/packages/ui/src/App.tsx", "anchor": "export function App" },
+        { "label": "顶栏窗口按钮", "path": "studio/packages/ui/src/shell/WindowControls.tsx", "anchor": "export function WindowControls" },
+        { "label": "窄窗口顶栏布局", "path": "studio/packages/ui/src/shell/shell.css", "anchor": ".topbar > .win-controls" },
         { "label": "视图表", "path": "studio/packages/ui/src/features.ts", "anchor": "export const VIEWS" },
         { "label": "读 Host 数据", "path": "studio/packages/ui/src/host/live.ts", "anchor": "export function useLiveResource" },
         { "label": "调路由", "path": "studio/packages/ui/src/host/client.ts" },

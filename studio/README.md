@@ -1,5 +1,7 @@
 # AMO Studio
 
+**English UI (preview):** Run `start-english.cmd` on Windows with Node 24 and npm. If Studio is already running, wait for active sessions to finish, then quit Studio from its tray menu before switching languages. The standard `start-studio.cmd` opens the Chinese interface. Both use the same local projects and conversations. Some advanced views and Host messages still use Chinese.
+
 由人主导、agent 也能参与的项目推进工作台。看板管任务，画布看全局，每个任务下面是若干个和模型的会话（Codex、Claude、DeepSeek），你在工作台里对话、审阅、批注，需要时一键交给原版终端。
 
 - 愿景与架构：[../docs/next-gen-vision-architecture-2026-10.md](../docs/next-gen-vision-architecture-2026-10.md)；实际实现：[design/architecture.md](design/architecture.md)

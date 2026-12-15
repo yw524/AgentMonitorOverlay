@@ -90,7 +90,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
   const switches = useExperimental(link, settings?.experimentalFeatures ?? []);
   const groups = GROUPS.map((g) => ({
     label: g.label,
-    pages: [...g.pages, ...(g.label === "测试功能" ? EXPERIMENTAL_PAGES.filter((f) => switches.shown.includes(f.id)).map((f) => ({ id: `experimental-${f.id}` as const, label: shortLabel(f) })) : [])] as Array<{ id: SettingsPage; label: string }>,
+    pages: [...g.pages, ...(g.pages.some(page => page.id === "experimental") ? EXPERIMENTAL_PAGES.filter((f) => switches.shown.includes(f.id)).map((f) => ({ id: `experimental-${f.id}` as const, label: shortLabel(f) })) : [])] as Array<{ id: SettingsPage; label: string }>,
   }));
   const tabs = groups.flatMap((g) => g.pages);
   const feature = featureOf(page);
@@ -227,7 +227,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
                     ))}
                   </div>
                 </div>
-                <span className="settings-hint">{TRANSCRIPT_VIEW_HINTS[view]}。</span>
+                <span className="settings-hint">{TRANSCRIPT_VIEW_HINTS[view]}{window.amo?.language === "en" ? "." : "。"}</span>
                 <div className="settings-row">
                   <span className="settings-label">发送后跳到最新</span>
                   <div role="radiogroup" aria-label="发送后跳到最新" className="chips">
@@ -242,7 +242,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
                         onClick={() => setScrollOnSend(on)}
                         data-testid={`scroll-on-send-${on ? "on" : "off"}`}
                       >
-                        {on ? "开启" : "关闭"}
+                        {on ? "开启" : window.amo?.language === "en" ? "Off" : "关闭"}
                       </button>
                     ))}
                   </div>
@@ -261,7 +261,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
                         aria-pressed={chat.settings.promptSuggestions === on}
                         onClick={() => void chat.update({ promptSuggestions: on }).catch((err: unknown) => setMessage({ text: err instanceof HostApiError ? err.message : String(err), error: true }))}
                       >
-                        {on ? "显示" : "关闭"}
+                        {on ? "显示" : window.amo?.language === "en" ? "Off" : "关闭"}
                       </button>
                     ))}
                   </div>

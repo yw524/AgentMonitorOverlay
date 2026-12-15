@@ -44,6 +44,7 @@
 .remote-draft-notice { color: var(--running-text); }
 .draft-where { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .pick-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+:lang(en).pick-lab { width: 64px; letter-spacing: 0; }
 .pick-lab { width: 44px; flex: none; font-size: var(--fs-cap); color: var(--text-faint); letter-spacing: 0.06em; }
 .draft-oncanvas { font-size: var(--fs-sm); color: var(--text-dim); cursor: pointer; }
 .draft-composer {

@@ -23,6 +23,7 @@ export type CrashDumpsInfo = {
 declare global {
   interface Window {
     amo?: {
+      language?: "en" | "zh-CN";
       host(): Promise<{ url: string; token: string } | null>;
       /** Native folder picker (Electron); absent in a plain browser. */
       /** Starts at `start` (设置 → 默认路径) when that folder exists. */
